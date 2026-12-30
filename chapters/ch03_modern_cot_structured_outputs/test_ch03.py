@@ -23,16 +23,19 @@ def test_beginner_majority_vote():
     mod = _load("01_beginner.py")
     res = mod.run_beginner()
     assert isinstance(res, dict)
-    assert res["vote"]["winner"] == 40
+    assert res["vote"]["winner"] == 45000
     assert res["vote"]["consensus_ratio"] == 0.6
-    assert res["validated"]["final_answer"] == 40
+    assert res["validated"]["final_answer"] == 45000
 
 
 def test_expert_self_healing_recovers_after_errors():
     mod = _load("02_expert.py")
     res = mod.run_expert()
     assert isinstance(res, dict)
+    assert res["tickets_validated"] == 16
     assert res["consensus"]["best_answer"] == 45000
     assert res["healing_success"] is True
     assert res["healing_attempts"] == 3
     assert res["validated_output"]["recommended_refund_krw"] == 45000
+    assert Path(res["output_path"]).name == "ch03_structured_outputs.json"
+    assert Path(res["output_path"]).exists()

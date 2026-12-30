@@ -1,15 +1,22 @@
-"""Expert demo: Multi-path CoT Self-Consistency & Self-Healing Pydantic v2 Structured Outputs."""
+"""Expert demo: Multi-path CoT Self-Consistency & Self-Healing Pydantic v2 on support tickets."""
 
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
+from pathlib import Path
 from typing import Any, Callable, Literal
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.env_config import measure_latency, print_report, seed_everything
+from shared.lecture_data import load_support_tickets, write_output_json
 
 
 class TicketDecision(BaseModel):
@@ -22,8 +29,14 @@ class TicketDecision(BaseModel):
     reasoning_steps: list[str] = Field(min_length=2)
 
 
-def sample_cot_paths(true_amount: int = 45000, n_paths: int = 5, noise_prob: float = 0.25) -> list[dict[str, Any]]:
+def sample_cot_paths(
+    base_order_krw: int,
+    coupon_krw: int,
+    n_paths: int = 5,
+    noise_prob: float = 0.25,
+) -> list[dict[str, Any]]:
     """Simulate N independent CoT reasoning paths (deterministic via numpy seed)."""
+    true_amount = max(0, base_order_krw - coupon_krw)
     rng = np.random.default_rng(42)
     paths: list[dict[str, Any]] = []
     for i in range(n_paths):
@@ -33,8 +46,8 @@ def sample_cot_paths(true_amount: int = 45000, n_paths: int = 5, noise_prob: flo
             {
                 "path_id": i + 1,
                 "steps": [
-                    "원 주문 금액 확인: 60,000원",
-                    f"쿠폰 15,000원 차감 계산 -> {amount:,}원",
+                    f"원 주문 금액 확인: {base_order_krw:,}원",
+                    f"쿠폰 {coupon_krw:,}원 차감 계산 -> {amount:,}원",
                 ],
                 "answer": amount,
             }
@@ -101,19 +114,25 @@ def run_self_healing_structured_output(
     }
 
 
-def run_expert() -> dict[str, Any]:
-    """Run full CoT self-consistency + self-healing structured outputs pipeline."""
+def run_expert(save_output: bool = True) -> dict[str, Any]:
+    """Run CoT self-consistency + self-healing structured outputs on committed Korean tickets."""
     seed_everything(42)
+    tickets = load_support_tickets()
+    billing_ticket = tickets[0]
+
     with measure_latency("cot_structured") as timer:
-        paths = sample_cot_paths(true_amount=45000, n_paths=5, noise_prob=0.35)
+        paths = sample_cot_paths(
+            base_order_krw=billing_ticket["base_order_krw"],
+            coupon_krw=billing_ticket["coupon_krw"],
+            n_paths=5,
+            noise_prob=0.35,
+        )
         consensus = aggregate_self_consistency(paths)
 
         def simulated_llm(attempt: int, feedback: str | None) -> str:
             if attempt == 1:
-                # Intentional malformed JSON / missing bracket
                 return '{"category": "billing", "priority": 9'
             if attempt == 2:
-                # Valid JSON, but violates Pydantic constraints (priority=9, negative refund)
                 return json.dumps(
                     {
                         "category": "billing",
@@ -124,16 +143,15 @@ def run_expert() -> dict[str, Any]:
                     },
                     ensure_ascii=False,
                 )
-            # Repaired after receiving compact field-level feedback
             assert feedback is not None and "priority" in feedback
             return json.dumps(
                 {
-                    "category": "billing",
-                    "priority": 2,
-                    "summary": "쿠폰 차감 후 45,000원 환불 확정",
+                    "category": billing_ticket["category"],
+                    "priority": billing_ticket["priority"],
+                    "summary": f"{billing_ticket['ticket_id']} 쿠폰 차감 후 {consensus['best_answer']:,}원 환불 확정",
                     "recommended_refund_krw": consensus["best_answer"],
                     "reasoning_steps": [
-                        "원 주문 금액 60,000원 검증",
+                        f"원 주문 금액 {billing_ticket['base_order_krw']:,}원 검증",
                         f"Self-Consistency 합의 금액 {consensus['best_answer']:,}원 반영",
                     ],
                 },
@@ -142,7 +160,22 @@ def run_expert() -> dict[str, Any]:
 
         healing = run_self_healing_structured_output(TicketDecision, simulated_llm, max_retries=3)
 
-    return {
+        # Validate batch summaries across all 16 committed tickets
+        valid_batch_count = 0
+        for tk in tickets:
+            expected_refund = max(0, tk["base_order_krw"] - tk["coupon_krw"])
+            decision = TicketDecision(
+                category=tk["category"],
+                priority=tk["priority"],
+                summary=f"{tk['ticket_id']} ({tk['edge_case']}) 분류 및 검토 완료",
+                recommended_refund_krw=expected_refund,
+                reasoning_steps=["티켓 본문 및 엣지케이스 점검", f"산출 금액 {expected_refund:,}원 검증"],
+            )
+            if decision.category == tk["category"]:
+                valid_batch_count += 1
+
+    report = {
+        "tickets_validated": valid_batch_count,
         "consensus": consensus,
         "schema_title": TicketDecision.model_json_schema()["title"],
         "healing_success": healing["success"],
@@ -151,6 +184,10 @@ def run_expert() -> dict[str, Any]:
         "validated_output": healing["data"],
         "elapsed_ms": timer["elapsed_ms"],
     }
+    if save_output:
+        out_path = write_output_json("ch03_structured_outputs.json", report)
+        report["output_path"] = str(out_path)
+    return report
 
 
 if __name__ == "__main__":

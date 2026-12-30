@@ -1,11 +1,18 @@
-"""Beginner demo: Zero-shot / Few-shot persona prompt builder & regex extractor."""
+"""Beginner demo: Zero-shot / Few-shot persona prompt builder & regex extractor (disk tickets)."""
 
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
 from typing import Any
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from shared.env_config import print_report, seed_everything
+from shared.lecture_data import load_support_tickets
 
 
 def build_prompt(
@@ -39,9 +46,9 @@ def extract_entities(text: str) -> dict[str, str | None]:
 
 
 def run_beginner() -> dict[str, Any]:
-    """Run minimal zero-shot vs few-shot and regex extraction demo."""
+    """Run minimal zero-shot vs few-shot and regex extraction demo on committed ticket data."""
     seed_everything(42)
-    sample = "2026-03-15 주문 건(kim.minsu@example.com) 결제 금액은 45,000원입니다."
+    sample = load_support_tickets()[0]["text"]
     few_shot_examples = [
         (
             "2026-01-10 주문 user@test.kr 12,000원",

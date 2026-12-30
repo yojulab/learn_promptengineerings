@@ -13,20 +13,36 @@ flowchart LR
     C --> D["ch04: Context Engineering (Prompt Caching)"]
 ```
 
-## Docker 3단계 빠른 시작
+## 실습 데이터 (`data/`)
+
+- `data/prompts/support_tickets_ko.jsonl`: 한국어 고객/장애 티켓 16건 (포맷 엣지케이스 포함, tracked)
+- `data/prompts/multiturn_sessions.json`: 멀티턴 식단 상담 세션 및 컨텍스트 청크 번들 (tracked)
+- `data/outputs/`: 챕터 실행 리포트 JSON (`ch01_regex_eval.json` ~ `ch04_prompt_cache.json`, `.gitignore` 제외)
 
 ```bash
-cd dockers
-chmod +x run.sh
-./run.sh --profile app up -d --build
-./run.sh exec app pytest -v
+/tmp/lecture_venv/bin/python -m shared.lecture_data
 ```
 
-로컬 가상환경에서는 아래 명령으로 실행합니다.
+## 4가지 실행 모드
 
-```bash
-PYTHONPATH=. /tmp/lecture_venv/bin/pytest chapters -v
-```
+1. **직접 실행 (`PYTHONPATH` 불필요)**
+   ```bash
+   env -u PYTHONPATH /tmp/lecture_venv/bin/python chapters/ch01_classic_fewshot_persona_regex/01_beginner.py
+   env -u PYTHONPATH /tmp/lecture_venv/bin/python chapters/ch01_classic_fewshot_persona_regex/02_expert.py
+   ```
+2. **자동 검증 (`pytest`)**
+   ```bash
+   /tmp/lecture_venv/bin/pytest chapters -v
+   ```
+3. **경량 노트북 (`lab_minimal.ipynb`)**
+   각 챕터 폴더 기준으로 코드 셀을 순서대로 실행합니다.
+4. **Docker 실행**
+   ```bash
+   cd dockers
+   chmod +x run.sh
+   ./run.sh --profile app up -d --build
+   ./run.sh exec app pytest -v
+   ```
 
 ## 실습 파일 구성 가이드
 

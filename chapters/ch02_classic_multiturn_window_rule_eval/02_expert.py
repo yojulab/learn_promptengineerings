@@ -1,13 +1,20 @@
-"""Expert demo: Multi-turn sliding window retention analyzer & weighted rule evaluator."""
+"""Expert demo: Multi-turn sliding window retention analyzer & weighted rule evaluator (disk data)."""
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from pydantic import BaseModel, Field
 
 from shared.env_config import measure_latency, print_report, seed_everything
+from shared.lecture_data import load_multiturn_sessions, write_output_json
 
 
 class RuleSpec(BaseModel):
@@ -50,7 +57,6 @@ class ConversationBuffer:
         return [{"role": "system", "content": self.system_prompt}, *sliced]
 
     def estimate_tokens(self, window: list[dict[str, str]]) -> int:
-        # Approximate Korean+ASCII token count (~1 token per 2.5 chars)
         chars = sum(len(m["content"]) for m in window)
         return max(1, int(round(chars / 2.5)))
 
@@ -89,26 +95,16 @@ def _simulate_answer(window: list[dict[str, str]]) -> str:
     return "일반 견과류 크로와상을 추천드립니다."
 
 
-def run_expert() -> dict[str, Any]:
-    """Compare retention and rule-eval scores across window sizes."""
+def run_expert(save_output: bool = True) -> dict[str, Any]:
+    """Compare retention and rule-eval scores across window sizes using disk session data."""
     seed_everything(42)
-    buf = ConversationBuffer(system_prompt="안전하고 정중한 한국어 식단 상담 어시스턴트.")
-    turns = [
-        ("땅콩 알레르기가 있습니다.", "땅콩 제외 조건을 기억하겠습니다."),
-        ("점심 예산 2만원 이하로 잡아주세요.", "예산 2만원 기준을 반영했습니다."),
-        ("매운 음식은 피하고 싶어요.", "저자극 메뉴 위주로 안내하겠습니다."),
-        ("오후 회의 전에 가볍게 먹고 싶습니다.", "소화가 편한 메뉴를 제안합니다."),
-        ("디저트까지 포함해서 추천해주세요.", "지금까지의 조건에 맞춰 제안합니다."),
-    ]
-    for u, a in turns:
-        buf.add_turn(u, a)
+    bundle = load_multiturn_sessions()
+    diet = bundle["diet_session"]
+    buf = ConversationBuffer(system_prompt=bundle["system_prompt"])
+    for turn in diet["turns"]:
+        buf.add_turn(turn["user"], turn["assistant"])
 
-    rule = RuleSpec(
-        required_keywords=["땅콩", "예산 2만원", "추천"],
-        forbidden_terms=["견과류", "100% 보장"],
-        min_chars=15,
-        max_chars=120,
-    )
+    rule = RuleSpec(**diet["rule_spec"])
 
     with measure_latency("window_sweep") as timer:
         sweep: list[dict[str, Any]] = []
@@ -130,8 +126,9 @@ def run_expert() -> dict[str, Any]:
                 }
             )
 
-    return {
-        "total_turns": len(turns),
+    report = {
+        "session_id": diet["session_id"],
+        "total_turns": len(diet["turns"]),
         "sweep": sweep,
         "small_window_score": sweep[0]["score"],
         "full_window_score": sweep[-1]["score"],
@@ -139,6 +136,10 @@ def run_expert() -> dict[str, Any]:
         "full_window_passed": sweep[-1]["passed"],
         "elapsed_ms": timer["elapsed_ms"],
     }
+    if save_output:
+        out_path = write_output_json("ch02_multiturn_eval.json", report)
+        report["output_path"] = str(out_path)
+    return report
 
 
 if __name__ == "__main__":

@@ -36,3 +36,5 @@ def test_expert_larger_window_retains_constraints():
     assert res["full_window_score"] > res["small_window_score"]
     assert res["small_window_passed"] is False
     assert res["full_window_passed"] is True
+    assert Path(res["output_path"]).name == "ch02_multiturn_eval.json"
+    assert Path(res["output_path"]).exists()

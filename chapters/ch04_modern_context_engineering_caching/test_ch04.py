@@ -37,3 +37,5 @@ def test_expert_caching_savings_and_budget():
     assert "noise_old" not in res["kept_chunk_ids"]
     assert res["cost_savings_pct"] > 50.0
     assert res["ttft_reduction_pct"] > 50.0
+    assert Path(res["output_path"]).name == "ch04_prompt_cache.json"
+    assert Path(res["output_path"]).exists()

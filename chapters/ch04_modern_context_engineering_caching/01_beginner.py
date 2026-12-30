@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import sys
+from pathlib import Path
 from typing import Any
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from shared.env_config import print_report, seed_everything
+from shared.lecture_data import load_multiturn_sessions
 
 
 def prefix_hash(system_prompt: str, tools_json: str, few_shot: str) -> str:
@@ -17,13 +25,13 @@ def prefix_hash(system_prompt: str, tools_json: str, few_shot: str) -> str:
 def run_beginner() -> dict[str, Any]:
     """Compare cache key stability when dynamic user query changes."""
     seed_everything(42)
-    system = "당신은 사내 기술 문서 Q&A 어시스턴트입니다."
-    tools = '{"search_docs":{"query":"string"}}'
-    few_shot = "Q: 배포 방법? A: CI 파이프라인 실행"
+    ctx = load_multiturn_sessions()["context_engineering_bundle"]
+    system = ctx["system_prefix"]
+    tools = json.dumps(ctx["tools"], ensure_ascii=False, sort_keys=True)
+    few_shot = "\n".join(ctx["few_shot"])
 
     key_req1 = prefix_hash(system, tools, few_shot)
     key_req2 = prefix_hash(system, tools, few_shot)
-    # Putting dynamic timestamp inside prefix breaks cache hit!
     key_broken = prefix_hash(f"[2026-03-15 10:00:01] {system}", tools, few_shot)
 
     return {

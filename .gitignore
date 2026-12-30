@@ -163,3 +163,4 @@ cython_debug/
 codes/langGraphs/.langgraph_api/*
 !dockers/.env
 output/
+data/outputs/

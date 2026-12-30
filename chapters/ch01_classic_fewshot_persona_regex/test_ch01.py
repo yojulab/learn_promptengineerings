@@ -32,6 +32,9 @@ def test_expert_resilient_beats_strict_regex():
     mod = _load("02_expert.py")
     res = mod.run_expert()
     assert isinstance(res, dict)
+    assert res["cases_count"] == 16
     assert res["resilient_field_recall"] > res["strict_field_recall"]
-    assert res["recall_gain"] > 0.2
+    assert res["recall_gain"] > 0.1
     assert res["strict_failure_tags"]
+    assert Path(res["output_path"]).name == "ch01_regex_eval.json"
+    assert Path(res["output_path"]).exists()

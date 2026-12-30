@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from pydantic import BaseModel, Field
 
 from shared.env_config import measure_latency, print_report, seed_everything
+from shared.lecture_data import load_multiturn_sessions, write_output_json
 
 
 class ContextChunk(BaseModel):
@@ -89,45 +96,35 @@ def estimate_cost_and_ttft(
     return {"cost_usd": round(cost_usd, 6), "ttft_ms": round(ttft_ms, 2)}
 
 
-def run_expert() -> dict[str, Any]:
-    """Simulate a multi-request workload with prefix caching and context budgeting."""
+def run_expert(save_output: bool = True) -> dict[str, Any]:
+    """Simulate a multi-request workload from committed multiturn_sessions.json."""
     seed_everything(42)
-    system = "당신은 기업 보안 및 배포 규정 준수 엔지니어링 어시스턴트입니다. " * 25
-    tools = [
-        {"name": "query_policy", "args": {"topic": "str"}},
-        {"name": "check_deploy", "args": {"service": "str", "env": "str"}},
-    ]
-    few_shot = [
-        "Q: prod 배포 승인 조건? A: 2인 리뷰 및 보안 스캔 통과",
-        "Q: 키 회전 주기? A: 최소 90일",
-    ]
-    prefix_tokens = 2400
-
-    chunks = [
-        ContextChunk(chunk_id="pin_policy", text="핵심 규정: 운영 DB 직접 쓰기 금지 및 감사 로그 필수.", relevance=0.9, recency=0.8, pinned=True),
-        ContextChunk(chunk_id="rel_high", text="배포 파이프라인 체크리스트: Canary 10% -> 에러율 0.5% 미만 확인 -> 전체 롤아웃." * 2, relevance=0.95, recency=0.7),
-        ContextChunk(chunk_id="noise_old", text="지난 분기 사내 카페테리아 메뉴 개편 안내 및 설문 링크 안내." * 3, relevance=0.05, recency=0.1),
-        ContextChunk(chunk_id="rel_mid", text="롤백 절차: 이전 이미지 태그로 즉시 복원하고 포스트모템 티켓 생성." * 2, relevance=0.75, recency=0.6),
-    ]
+    ctx = load_multiturn_sessions()["context_engineering_bundle"]
+    system = ctx["system_prefix"]
+    tools = ctx["tools"]
+    few_shot = ctx["few_shot"]
+    prefix_tokens = ctx["prefix_tokens"]
+    token_budget = ctx["token_budget"]
+    chunks = [ContextChunk(**c) for c in ctx["chunks"]]
+    queries = ctx["queries"]
 
     cache = PrefixCache()
-    token_budget = 85
     with measure_latency("context_caching") as timer:
         key = cache.build_key(system, tools, few_shot)
         kept, used_tokens, dropped = compress_context(chunks, token_budget=token_budget)
 
-        # Simulate 5 requests with identical immutable prefix and varying dynamic queries
         hit_count = 0
         total_cost_cached = 0.0
         total_cost_uncached = 0.0
         ttft_miss = 0.0
         ttft_hit = 0.0
-        for i in range(5):
+        for i, q in enumerate(queries):
             is_hit = cache.lookup_or_store(key, prefix_tokens)
             if is_hit:
                 hit_count += 1
-            stats_cached = estimate_cost_and_ttft(prefix_tokens, used_tokens + 20, cache_hit=is_hit)
-            stats_uncached = estimate_cost_and_ttft(prefix_tokens, used_tokens + 20, cache_hit=False)
+            q_tokens = max(1, (len(q) + 2) // 3)
+            stats_cached = estimate_cost_and_ttft(prefix_tokens, used_tokens + q_tokens, cache_hit=is_hit)
+            stats_uncached = estimate_cost_and_ttft(prefix_tokens, used_tokens + q_tokens, cache_hit=False)
             total_cost_cached += stats_cached["cost_usd"]
             total_cost_uncached += stats_uncached["cost_usd"]
             if i == 0:
@@ -137,11 +134,11 @@ def run_expert() -> dict[str, Any]:
 
     savings_pct = round((1.0 - total_cost_cached / total_cost_uncached) * 100.0, 2)
     ttft_reduction_pct = round((1.0 - ttft_hit / ttft_miss) * 100.0, 2)
-    return {
+    report = {
         "prefix_cache_key": key,
-        "requests": 5,
+        "requests": len(queries),
         "cache_hits": hit_count,
-        "hit_rate": round(hit_count / 5.0, 2),
+        "hit_rate": round(hit_count / max(len(queries), 1), 2),
         "token_budget": token_budget,
         "used_tokens": used_tokens,
         "dropped_chunks": dropped,
@@ -152,6 +149,10 @@ def run_expert() -> dict[str, Any]:
         "ttft_reduction_pct": ttft_reduction_pct,
         "elapsed_ms": timer["elapsed_ms"],
     }
+    if save_output:
+        out_path = write_output_json("ch04_prompt_cache.json", report)
+        report["output_path"] = str(out_path)
+    return report
 
 
 if __name__ == "__main__":

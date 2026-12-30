@@ -1,14 +1,21 @@
-"""Expert demo: Persona prompt variants, strict vs fallback regex & edge-case failure analysis."""
+"""Expert demo: Persona prompt variants, strict vs fallback regex on 16 Korean support tickets."""
 
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from pydantic import BaseModel, Field
 
 from shared.env_config import measure_latency, print_report, seed_everything
+from shared.lecture_data import load_support_tickets, write_output_json
 
 
 class ExtractedOrder(BaseModel):
@@ -24,19 +31,7 @@ class ExtractedOrder(BaseModel):
 class TestCase:
     case_id: str
     text: str
-    expect_date: bool = True
-    expect_email: bool = True
-    expect_amount: bool = True
-
-
-DEFAULT_CASES: list[TestCase] = [
-    TestCase("clean_iso", "2026-03-15 주문 kim@example.com 금액 45,000원"),
-    TestCase("slash_date", "2026/03/16 문의 lee@corp.co.kr 결제 120000원"),
-    TestCase("korean_amount", "2026.03.17 접수 park@shop.kr 3만원 결제 완료"),
-    TestCase("broken_email", "2026-03-18 오류 choi[at]example.com 환불 15,500원"),
-    TestCase("missing_currency", "26년 3월 19일 주문 jung@mail.com 총액 89,000 확인"),
-    TestCase("full_noise", "내일 연락 부탁드립니다. 담당자 확인 중"),
-]
+    edge_case: str
 
 
 class PromptTemplateBuilder:
@@ -123,7 +118,7 @@ def _score_extractor(cases: list[TestCase], fn: Any) -> dict[str, Any]:
         matched_fields += int(res.date is not None) + int(res.email is not None) + int(res.amount_krw is not None)
         for tag in res.failure_reasons:
             failure_tags[tag] = failure_tags.get(tag, 0) + 1
-        details.append({"case_id": tc.case_id, **res.model_dump()})
+        details.append({"case_id": tc.case_id, "edge_case": tc.edge_case, **res.model_dump()})
     return {
         "field_recall": round(matched_fields / max(total_fields, 1), 4),
         "failure_rate": round(1.0 - (matched_fields / max(total_fields, 1)), 4),
@@ -132,9 +127,12 @@ def _score_extractor(cases: list[TestCase], fn: Any) -> dict[str, Any]:
     }
 
 
-def run_expert() -> dict[str, Any]:
-    """Compare strict vs resilient regex extraction with persona prompt rendering."""
+def run_expert(save_output: bool = True) -> dict[str, Any]:
+    """Compare strict vs resilient regex extraction on committed Korean support tickets."""
     seed_everything(42)
+    tickets = load_support_tickets()
+    cases = [TestCase(t["ticket_id"], t["text"], t["edge_case"]) for t in tickets]
+
     builder = PromptTemplateBuilder(
         persona="전자상거래 주문 정산 분석기",
         constraints=[
@@ -144,19 +142,19 @@ def run_expert() -> dict[str, Any]:
         ],
     )
     rendered_few_shot = builder.render(
-        DEFAULT_CASES[0].text,
+        cases[0].text,
         examples=[
             ("2026-01-01 a@b.com 10,000원", '{"date":"2026-01-01","email":"a@b.com","amount_krw":10000}'),
             ("2026/02/03 c@d.kr 2만원", '{"date":"2026-02-03","email":"c@d.kr","amount_krw":20000}'),
         ],
     )
     with measure_latency("regex_eval") as timer:
-        strict_stats = _score_extractor(DEFAULT_CASES, _extract_strict)
-        resilient_stats = _score_extractor(DEFAULT_CASES, _extract_resilient)
+        strict_stats = _score_extractor(cases, _extract_strict)
+        resilient_stats = _score_extractor(cases, _extract_resilient)
 
-    return {
+    report = {
         "prompt_chars": len(rendered_few_shot),
-        "cases_count": len(DEFAULT_CASES),
+        "cases_count": len(cases),
         "strict_field_recall": strict_stats["field_recall"],
         "resilient_field_recall": resilient_stats["field_recall"],
         "recall_gain": round(resilient_stats["field_recall"] - strict_stats["field_recall"], 4),
@@ -164,6 +162,10 @@ def run_expert() -> dict[str, Any]:
         "resilient_failure_tags": resilient_stats["failure_tags"],
         "elapsed_ms": timer["elapsed_ms"],
     }
+    if save_output:
+        out_path = write_output_json("ch01_regex_eval.json", report)
+        report["output_path"] = str(out_path)
+    return report
 
 
 if __name__ == "__main__":
