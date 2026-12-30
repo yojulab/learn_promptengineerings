@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "learn-promptengineerings"
+version = "0.1.0"
+description = "Part 3-1. LLM 4일차: 프롬프트 엔지니어링에서 컨텍스트 엔지니어링까지"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26.0",
+    "pydantic>=2.7.0",
+    "python-dotenv>=1.0.1",
+    "httpx>=0.27.0",
+    "fastapi>=0.110.0",
+    "pytest>=8.2.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["shared*", "chapters*"]
+
+[tool.pytest.ini_options]
+testpaths = ["chapters"]
+pythonpath = ["."]
+python_files = ["test_*.py"]

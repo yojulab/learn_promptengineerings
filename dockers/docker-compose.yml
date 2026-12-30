@@ -1,12 +1,35 @@
 services:
   app:
     build:
+      context: ..
+      dockerfile: dockers/Dockerfile.app
+    profiles: ["app", "all"]
+    env_file:
+      - .env.docker
+    volumes:
+      - ..:/apps/learn_promptengineerings
+    working_dir: /apps/learn_promptengineerings
+    stdin_open: true
+    tty: true
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama", "all"]
+    volumes:
+      - ollama_data:/root/.ollama
+
+  legacy-app:
+    build:
       context: .
       dockerfile: Dockerfile
       args:
-        - GITHUB_PAT=${GITHUB_PAT}
+        - GITHUB_PAT=${GITHUB_PAT:-}
+    profiles: ["legacy"]
     ports:
-      - 80:80   # 기존 서비스 포트
+      - "80:80"
     env_file:
       - .env
     command: sleep infinity
+
+volumes:
+  ollama_data:
